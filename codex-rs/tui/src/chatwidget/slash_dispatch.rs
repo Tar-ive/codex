@@ -419,6 +419,9 @@ impl ChatWidget {
                 self.add_hooks_output();
             }
             SlashCommand::Status => {
+                // Emit the static snapshot so the transcript keeps a scrollback
+                // record, then open the live interactive dashboard overlay on
+                // top of it. The rate-limit refresh updates both surfaces.
                 if self.should_prefetch_rate_limits() {
                     let request_id = self.next_status_refresh_request_id;
                     self.next_status_refresh_request_id =
@@ -432,6 +435,7 @@ impl ChatWidget {
                         /*refreshing_rate_limits*/ false, /*request_id*/ None,
                     );
                 }
+                self.open_status_dashboard();
             }
             SlashCommand::Usage => {
                 if self.ensure_token_activity_command_available() {

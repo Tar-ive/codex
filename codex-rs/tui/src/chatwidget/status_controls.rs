@@ -247,6 +247,151 @@ impl ChatWidget {
         self.add_to_history(cell);
     }
 
+    /// Build the live snapshot rendered by the interactive `/status` dashboard.
+    pub(crate) fn build_status_dashboard_data(&self) -> StatusDashboardData {
+        use crate::bottom_pane::BackgroundTaskRow;
+        use crate::bottom_pane::GoalRow;
+        use crate::bottom_pane::RateLimitRow;
+
+        let default_usage = TokenUsage::default();
+        let token_info = self.token_info.as_ref();
+        let total_usage = token_info
+            .map(|ti| &ti.total_token_usage)
+            .unwrap_or(&default_usage);
+        let last_usage = token_info
+            .map(|ti| &ti.last_token_usage)
+            .unwrap_or(&default_usage);
+
+        let session_label = match self.thread_id {
+            Some(id) => {
+                let s = id.to_string();
+                let head = s.split('-').next().unwrap_or(s.as_str());
+                let short = &head[..head.len().min(8)];
+                format!("codex · {short}")
+            }
+            None => "codex".to_string(),
+        };
+
+        let reasoning_effort = self
+            .effective_reasoning_effort()
+            .filter(|effort| !matches!(effort, ReasoningEffortConfig::None))
+            .map(|effort| effort.as_str().to_string());
+
+        let context_percent_used = self
+            .status_line_context_used_percent()
+            .map(|pct| pct.clamp(0, 100) as u8);
+
+        let input_tokens = total_usage.non_cached_input();
+        let output_tokens = total_usage.output_tokens.max(0);
+
+        let rate_limits = self
+            .rate_limit_snapshots_by_limit_id
+            .get("codex")
+            .map(|snapshot| {
+                let mut rows = Vec::new();
+                if let Some(window) = &snapshot.primary {
+                    rows.push(RateLimitRow {
+                        label: crate::chatwidget::limit_label_for_window(
+                            window.window_minutes,
+                            /*is_secondary*/ false,
+                        ),
+                        percent_used: window.used_percent,
+                        reset: window.resets_at.clone(),
+                    });
+                }
+                if let Some(window) = &snapshot.secondary {
+                    rows.push(RateLimitRow {
+                        label: crate::chatwidget::limit_label_for_window(
+                            window.window_minutes,
+                            /*is_secondary*/ true,
+                        ),
+                        percent_used: window.used_percent,
+                        reset: window.resets_at.clone(),
+                    });
+                }
+                rows
+            })
+            .unwrap_or_default();
+
+        let background_tasks = self
+            .unified_exec_processes
+            .iter()
+            .map(|process| BackgroundTaskRow {
+                name: process.command_display.clone(),
+                running: true,
+            })
+            .collect();
+
+        let goal = self.current_goal_status.as_ref().map(|goal_status| {
+            let goal = goal_status.goal();
+            let mut time_used_seconds = goal.time_used_seconds;
+            if goal.status == codex_app_server_protocol::ThreadGoalStatus::Active {
+                let extra = Instant::now()
+                    .saturating_duration_since(goal_status.observed_at())
+                    .as_secs();
+                time_used_seconds =
+                    time_used_seconds.saturating_add(i64::try_from(extra).unwrap_or(i64::MAX));
+            }
+            GoalRow {
+                objective: goal.objective.clone(),
+                tokens_used: goal.tokens_used,
+                token_budget: goal.token_budget,
+                time_used_seconds,
+                status: format!("{:?}", goal.status).to_lowercase(),
+            }
+        });
+
+        let is_task_running = self.bottom_pane.is_task_running();
+        let working_status = is_task_running.then(|| self.status_state.current_status.header.clone());
+
+        StatusDashboardData {
+            session_label,
+            model: self.model_display_name().to_string(),
+            reasoning_effort,
+            collaboration_mode: self.collaboration_mode_label().map(str::to_string),
+            fast_mode: false,
+            context_percent_used,
+            context_tokens: last_usage.tokens_in_context_window(),
+            context_window: self.status_line_context_window_size(),
+            working_status,
+            is_task_running,
+            total_tokens: input_tokens.saturating_add(output_tokens),
+            input_tokens,
+            output_tokens,
+            rate_limits,
+            background_tasks,
+            goal,
+        }
+    }
+
+    /// Open the live `/status` dashboard overlay, seeding it with current data
+    /// and retaining the shared cell so live refreshes can flow into it.
+    pub(crate) fn open_status_dashboard(&mut self) {
+        let data = self.build_status_dashboard_data();
+        let shared = std::rc::Rc::new(std::cell::RefCell::new(data));
+        self.status_dashboard_data = Some(shared.clone());
+        self.bottom_pane
+            .show_status_dashboard(shared, self.session_started_at);
+    }
+
+    /// Push fresh data into the open `/status` dashboard, or drop the shared
+    /// handle once the overlay has been dismissed.
+    pub(crate) fn refresh_status_dashboard(&mut self) {
+        if self.status_dashboard_data.is_none() {
+            return;
+        }
+        if self.bottom_pane.active_view_id()
+            != Some(crate::bottom_pane::STATUS_DASHBOARD_VIEW_ID)
+        {
+            self.status_dashboard_data = None;
+            return;
+        }
+        let data = self.build_status_dashboard_data();
+        if let Some(shared) = &self.status_dashboard_data {
+            *shared.borrow_mut() = data;
+        }
+    }
+
     pub(crate) fn finish_status_rate_limit_refresh(&mut self, request_id: u64) {
         if self.refreshing_status_outputs.is_empty() {
             return;

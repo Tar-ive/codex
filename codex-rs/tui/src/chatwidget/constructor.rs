@@ -223,6 +223,8 @@ impl ChatWidget {
             status_line_git_summary_lookup_complete: false,
             current_goal_status_indicator: None,
             current_goal_status: None,
+            session_started_at: Instant::now(),
+            status_dashboard_data: None,
             external_editor_state: ExternalEditorState::Closed,
             last_rendered_user_message_display: None,
             last_non_retry_error: None,

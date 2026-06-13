@@ -56,6 +56,7 @@ mod approval_overlay;
 mod mcp_server_elicitation;
 mod multi_select_picker;
 mod request_user_input;
+mod status_dashboard_view;
 mod status_line_setup;
 mod status_line_style;
 mod status_surface_preview;
@@ -72,6 +73,12 @@ pub(crate) use approval_overlay::format_requested_permissions_rule;
 pub(crate) use mcp_server_elicitation::McpServerElicitationFormRequest;
 pub(crate) use mcp_server_elicitation::McpServerElicitationOverlay;
 pub(crate) use request_user_input::RequestUserInputOverlay;
+pub(crate) use status_dashboard_view::BackgroundTaskRow;
+pub(crate) use status_dashboard_view::GoalRow;
+pub(crate) use status_dashboard_view::RateLimitRow;
+pub(crate) use status_dashboard_view::STATUS_DASHBOARD_VIEW_ID;
+pub(crate) use status_dashboard_view::StatusDashboardData;
+pub(crate) use status_dashboard_view::StatusDashboardView;
 pub(crate) use status_line_style::status_line_from_segments;
 mod bottom_pane_view;
 
@@ -1244,7 +1251,6 @@ impl BottomPane {
         !self.view_stack.is_empty()
     }
 
-    #[cfg(test)]
     pub(crate) fn active_view_id(&self) -> Option<&'static str> {
         self.view_stack.last().and_then(|view| view.view_id())
     }
@@ -1272,6 +1278,17 @@ impl BottomPane {
 
     pub(crate) fn show_view(&mut self, view: Box<dyn BottomPaneView>) {
         self.push_view(view);
+    }
+
+    /// Open the live, interactive `/status` dashboard overlay backed by shared
+    /// [`StatusDashboardData`]. The caller retains the `Rc` so it can push live
+    /// refreshes into the same cell while the view is open.
+    pub(crate) fn show_status_dashboard(
+        &mut self,
+        data: std::rc::Rc<std::cell::RefCell<StatusDashboardData>>,
+        session_started_at: Instant,
+    ) {
+        self.push_view(Box::new(StatusDashboardView::new(data, session_started_at)));
     }
 
     /// Called when the agent requests user approval.

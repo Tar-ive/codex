@@ -23,6 +23,17 @@ impl GoalStatusState {
         self.goal.status == AppThreadGoalStatus::Active
     }
 
+    /// The underlying thread goal, used to populate the `/status` dashboard.
+    pub(super) fn goal(&self) -> &AppThreadGoal {
+        &self.goal
+    }
+
+    /// Instant at which this goal state was observed, used to extrapolate live
+    /// elapsed time for an active goal.
+    pub(super) fn observed_at(&self) -> Instant {
+        self.observed_at
+    }
+
     pub(super) fn indicator(
         &self,
         now: Instant,
